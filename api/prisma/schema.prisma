@@ -1,0 +1,396 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserRole {
+  PLATFORM_SUPER_ADMIN
+  SCHOOL_ADMIN
+  LIBRARIAN
+  TEACHER
+  STUDENT
+}
+
+enum SchoolStatus {
+  ACTIVE
+  SUSPENDED
+  INACTIVE
+}
+
+enum BookCopyStatus {
+  AVAILABLE
+  BORROWED
+  LOST
+  DAMAGED
+  UNDER_MAINTENANCE
+}
+
+enum BorrowRequestStatus {
+  PENDING
+  WAITLISTED
+  APPROVED
+  REJECTED
+  CANCELLED
+  EXPIRED
+}
+
+enum LoanStatus {
+  ACTIVE
+  OVERDUE
+  RETURNED
+  LOST
+}
+
+enum WaitlistStatus {
+  WAITING
+  NOTIFIED
+  FULFILLED
+  CANCELLED
+  EXPIRED
+}
+
+enum FineType {
+  OVERDUE
+  LOST_BOOK
+  DAMAGED_BOOK
+}
+
+enum FineStatus {
+  UNPAID
+  PARTIALLY_PAID
+  PAID
+  WAIVED
+}
+
+enum LostBookPolicy {
+  REPLACEMENT_REQUIRED
+  REPLACEMENT_OR_FINE
+  FIXED_FINE
+}
+
+enum DamagedBookPolicy {
+  LIBRARIAN_ASSESSES
+  FIXED_FINE
+  REPLACEMENT_REQUIRED
+}
+
+model School {
+  id        String       @id @default(uuid()) @db.Uuid
+  name      String
+  slug      String       @unique
+  status    SchoolStatus @default(ACTIVE)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  libraries   Library[]
+  users       User[]
+  genres      Genre[]
+  books       Book[]
+  invitations Invitation[]
+
+  libraryPolicy SchoolLibraryPolicy?
+}
+
+model Library {
+  id        String   @id @default(uuid()) @db.Uuid
+  schoolId  String   @db.Uuid
+  name      String
+  code      String
+  address   String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school      School              @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  assignments LibraryAssignment[]
+  bookCopies  BookCopy[]
+
+  borrowRequests  BorrowRequest[]
+  waitlistEntries WaitlistEntry[]
+
+  invitationLinks InvitationLibrary[]
+
+  @@unique([schoolId, code])
+  @@unique([id, schoolId])
+  @@index([schoolId])
+}
+
+model User {
+  id           String   @id @default(uuid()) @db.Uuid
+  schoolId     String?  @db.Uuid
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         UserRole
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  school          School?             @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  assignments     LibraryAssignment[]
+  invitationsSent Invitation[]        @relation("InvitationSender")
+
+  borrowRequests         BorrowRequest[] @relation("BorrowRequestStudent")
+  waitlistEntries        WaitlistEntry[] @relation("WaitlistStudent")
+  loansAsBorrower        Loan[]          @relation("LoanBorrower")
+  loansIssued            Loan[]          @relation("LoanIssuer")
+  borrowRequestsReviewed BorrowRequest[] @relation("BorrowRequestReviewer")
+
+  @@unique([id, schoolId])
+  @@index([schoolId])
+  @@index([role])
+}
+
+model LibraryAssignment {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  libraryId String   @db.Uuid
+  schoolId  String   @db.Uuid
+  createdAt DateTime @default(now())
+
+  user    User    @relation(fields: [userId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  library Library @relation(fields: [libraryId, schoolId], references: [id, schoolId], onDelete: Cascade)
+
+  @@unique([userId, libraryId])
+  @@index([libraryId])
+  @@index([schoolId])
+}
+
+model Genre {
+  id        String   @id @default(uuid()) @db.Uuid
+  schoolId  String   @db.Uuid
+  name      String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  school     School      @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  bookGenres BookGenre[]
+
+  @@unique([schoolId, name])
+  @@unique([id, schoolId])
+  @@index([schoolId])
+}
+
+model BookGenre {
+  id       String @id @default(uuid()) @db.Uuid
+  schoolId String @db.Uuid
+  bookId   String @db.Uuid
+  genreId  String @db.Uuid
+
+  book  Book  @relation(fields: [bookId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  genre Genre @relation(fields: [genreId, schoolId], references: [id, schoolId], onDelete: Cascade)
+
+  @@unique([bookId, genreId])
+  @@index([schoolId])
+  @@index([genreId])
+}
+
+model Book {
+  id          String    @id @default(uuid()) @db.Uuid
+  schoolId    String    @db.Uuid
+  title       String
+  author      String
+  isbn        String?
+  publisher   String?
+  description String?
+  coverImage  String?
+  publishedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  school     School      @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  bookGenres BookGenre[]
+  bookCopies BookCopy[]
+
+  borrowRequests  BorrowRequest[]
+  waitlistEntries WaitlistEntry[]
+
+  @@unique([id, schoolId])
+  @@unique([schoolId, isbn])
+  @@index([schoolId])
+  @@index([title])
+  @@index([author])
+}
+
+model BookCopy {
+  id        String         @id @default(uuid()) @db.Uuid
+  schoolId  String         @db.Uuid
+  bookId    String         @db.Uuid
+  libraryId String         @db.Uuid
+  barcode   String
+  status    BookCopyStatus @default(AVAILABLE)
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  book    Book    @relation(fields: [bookId, schoolId], references: [id, schoolId], onDelete: Restrict)
+  library Library @relation(fields: [libraryId, schoolId], references: [id, schoolId], onDelete: Restrict)
+
+  loans Loan[]
+
+  @@unique([schoolId, barcode])
+  @@unique([id, schoolId])
+  @@index([bookId, libraryId])
+  @@index([schoolId, status])
+}
+
+model SchoolLibraryPolicy {
+  id                        String            @id @default(uuid()) @db.Uuid
+  schoolId                  String            @unique @db.Uuid
+  maxActiveLoans            Int               @default(3)
+  loanPeriodDays            Int               @default(14)
+  finePerDay                Decimal           @default(0.00) @db.Decimal(10, 2)
+  gracePeriodDays           Int               @default(0)
+  blockBorrowingWhenOverdue Boolean           @default(true)
+  lostBookPolicy            LostBookPolicy    @default(REPLACEMENT_REQUIRED)
+  damagedBookPolicy         DamagedBookPolicy @default(LIBRARIAN_ASSESSES)
+  lostBookFixedFine         Decimal?          @db.Decimal(10, 2)
+  damagedBookFixedFine      Decimal?          @db.Decimal(10, 2)
+  createdAt                 DateTime          @default(now())
+  updatedAt                 DateTime          @updatedAt
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+}
+
+model BorrowRequest {
+  id              String              @id @default(uuid()) @db.Uuid
+  schoolId        String              @db.Uuid
+  studentId       String              @db.Uuid
+  bookId          String              @db.Uuid
+  libraryId       String              @db.Uuid
+  status          BorrowRequestStatus @default(PENDING)
+  requestedAt     DateTime            @default(now())
+  reviewedAt      DateTime?
+  reviewedById    String?             @db.Uuid
+  rejectionReason String?
+
+  reviewedBy User? @relation("BorrowRequestReviewer", fields: [reviewedById], references: [id], onDelete: Restrict)
+
+  student User @relation("BorrowRequestStudent", fields: [studentId], references: [id], onDelete: Restrict)
+
+  book Book @relation(fields: [bookId, schoolId], references: [id, schoolId], onDelete: Restrict)
+
+  library Library @relation(fields: [libraryId, schoolId], references: [id, schoolId], onDelete: Restrict)
+
+  loan          Loan?
+  waitlistEntry WaitlistEntry?
+
+  @@unique([id, schoolId])
+  @@index([schoolId, status])
+  @@index([studentId, requestedAt])
+  @@index([bookId, libraryId])
+}
+
+model WaitlistEntry {
+  id              String         @id @default(uuid()) @db.Uuid
+  schoolId        String         @db.Uuid
+  studentId       String         @db.Uuid
+  bookId          String         @db.Uuid
+  libraryId       String         @db.Uuid
+  position        Int
+  status          WaitlistStatus @default(WAITING)
+  joinedAt        DateTime       @default(now())
+  notifiedAt      DateTime?
+  expiresAt       DateTime?
+  borrowRequestId String?        @db.Uuid
+
+  student       User           @relation("WaitlistStudent", fields: [studentId], references: [id], onDelete: Restrict)
+  book          Book           @relation(fields: [bookId, schoolId], references: [id, schoolId], onDelete: Restrict)
+  library       Library        @relation(fields: [libraryId, schoolId], references: [id, schoolId], onDelete: Restrict)
+  borrowRequest BorrowRequest? @relation(fields: [borrowRequestId, schoolId], references: [id, schoolId], onDelete: Restrict)
+
+  @@unique([schoolId, libraryId, bookId, position])
+  @@unique([borrowRequestId, schoolId])
+  @@index([schoolId, libraryId, bookId, status, position])
+  @@index([studentId, status])
+}
+
+model Loan {
+  id              String     @id @default(uuid()) @db.Uuid
+  schoolId        String     @db.Uuid
+  studentId       String     @db.Uuid
+  bookCopyId      String     @db.Uuid
+  borrowRequestId String?    @db.Uuid
+  issuedById      String     @db.Uuid
+  issuedAt        DateTime   @default(now())
+  dueAt           DateTime
+  returnedAt      DateTime?
+  status          LoanStatus @default(ACTIVE)
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  student User @relation("LoanBorrower", fields: [studentId], references: [id], onDelete: Restrict)
+
+  issuedBy User @relation("LoanIssuer", fields: [issuedById], references: [id], onDelete: Restrict)
+
+  bookCopy BookCopy @relation(fields: [bookCopyId, schoolId], references: [id, schoolId], onDelete: Restrict)
+
+  borrowRequest BorrowRequest? @relation(fields: [borrowRequestId, schoolId], references: [id, schoolId], onDelete: Restrict)
+
+  fines Fine[]
+
+  @@unique([borrowRequestId, schoolId])
+  @@unique([id, schoolId])
+  @@index([schoolId, status])
+  @@index([studentId, status])
+  @@index([bookCopyId, status])
+  @@index([dueAt, status])
+}
+
+model Fine {
+  id          String     @id @default(uuid()) @db.Uuid
+  schoolId    String     @db.Uuid
+  loanId      String     @db.Uuid
+  type        FineType
+  amount      Decimal    @db.Decimal(10, 2)
+  amountPaid  Decimal    @default(0.00) @db.Decimal(10, 2)
+  status      FineStatus @default(UNPAID)
+  description String?
+  assessedAt  DateTime   @default(now())
+  paidAt      DateTime?
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  loan Loan @relation(fields: [loanId, schoolId], references: [id, schoolId], onDelete: Restrict)
+
+  @@index([schoolId, status])
+  @@index([loanId])
+}
+
+model Invitation {
+  id          String    @id @default(uuid()) @db.Uuid
+  schoolId    String    @db.Uuid
+  invitedById String    @db.Uuid
+  name        String
+  email       String
+  role        UserRole
+  tokenHash   String    @unique
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  school       School              @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+  invitedBy    User                @relation("InvitationSender", fields: [invitedById], references: [id], onDelete: Restrict)
+  libraryLinks InvitationLibrary[]
+
+  @@unique([id, schoolId])
+  @@index([schoolId, email])
+  @@index([expiresAt])
+}
+
+model InvitationLibrary {
+  id           String @id @default(uuid()) @db.Uuid
+  invitationId String @db.Uuid
+  schoolId     String @db.Uuid
+  libraryId    String @db.Uuid
+
+  invitation Invitation @relation(fields: [invitationId, schoolId], references: [id, schoolId], onDelete: Cascade)
+  library    Library    @relation(fields: [libraryId, schoolId], references: [id, schoolId], onDelete: Restrict)
+
+  @@unique([invitationId, libraryId])
+  @@index([schoolId])
+  @@index([libraryId])
+}
