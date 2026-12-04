@@ -6,15 +6,30 @@ import {
 } from '@nestjs/common';
 import { LibrariesService } from './libraries.service';
 import { PrismaService } from '../prisma/prisma.service';
-import {
-  SchoolStatus,
-  UserRole,
-} from '../../generated/prisma/client';
+import { SchoolStatus, UserRole } from '../../generated/prisma/client';
 
 describe('LibrariesService', () => {
   let service: LibrariesService;
 
+  const transaction = {
+    user: {
+      findFirst: jest.fn(),
+      update: jest.fn(),
+    },
+    libraryAssignment: {
+      findFirst: jest.fn(),
+      count: jest.fn(),
+      create: jest.fn(),
+      delete: jest.fn(),
+    },
+  };
+
   const prisma = {
+    $transaction: jest.fn(
+      async (callback: (tx: typeof transaction) => Promise<unknown>) =>
+        callback(transaction),
+    ),
+
     library: {
       findFirst: jest.fn(),
       findUnique: jest.fn(),
@@ -50,7 +65,13 @@ describe('LibrariesService', () => {
   };
 
   beforeEach(() => {
-    jest.clearAllMocks();
+    jest.resetAllMocks();
+
+    prisma.$transaction.mockImplementation(
+      async (callback: (tx: typeof transaction) => Promise<unknown>) =>
+        callback(transaction),
+    );
+
     service = new LibrariesService(prisma as unknown as PrismaService);
   });
 
@@ -210,9 +231,9 @@ describe('LibrariesService', () => {
     });
 
     it('rejects users who are not librarians', async () => {
-      await expect(
-        service.findMine(schoolAdmin),
-      ).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(service.findMine(schoolAdmin)).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
     });
   });
 
@@ -237,11 +258,7 @@ describe('LibrariesService', () => {
       prisma.user.findFirst.mockResolvedValue(null);
 
       await expect(
-        service.assignLibrarian(
-          'library-1',
-          'student-1',
-          schoolAdmin,
-        ),
+        service.assignLibrarian('library-1', 'student-1', schoolAdmin),
       ).rejects.toBeInstanceOf(BadRequestException);
 
       expect(prisma.libraryAssignment.create).not.toHaveBeenCalled();
@@ -265,11 +282,7 @@ describe('LibrariesService', () => {
       prisma.libraryAssignment.create.mockResolvedValue(assignment);
 
       await expect(
-        service.assignLibrarian(
-          'library-1',
-          'librarian-2',
-          schoolAdmin,
-        ),
+        service.assignLibrarian('library-1', 'librarian-2', schoolAdmin),
       ).resolves.toEqual(assignment);
 
       expect(prisma.libraryAssignment.create).toHaveBeenCalledWith(
@@ -290,20 +303,18 @@ describe('LibrariesService', () => {
         id: 'library-1',
         schoolId: 'school-1',
       });
-      prisma.libraryAssignment.findFirst.mockResolvedValue({
+
+      transaction.libraryAssignment.findFirst.mockResolvedValue({
         id: 'assignment-1',
       });
-      prisma.libraryAssignment.count.mockResolvedValue(1);
+
+      transaction.libraryAssignment.count.mockResolvedValue(1);
 
       await expect(
-        service.removeLibrarian(
-          'library-1',
-          'librarian-2',
-          schoolAdmin,
-        ),
+        service.removeLibrarian('library-1', 'librarian-2', schoolAdmin),
       ).rejects.toBeInstanceOf(BadRequestException);
 
-      expect(prisma.libraryAssignment.delete).not.toHaveBeenCalled();
+      expect(transaction.libraryAssignment.delete).not.toHaveBeenCalled();
     });
 
     it('removes an assignment when the librarian has another assignment', async () => {
@@ -311,29 +322,188 @@ describe('LibrariesService', () => {
         id: 'library-1',
         schoolId: 'school-1',
       });
-      prisma.libraryAssignment.findFirst.mockResolvedValue({
+
+      transaction.libraryAssignment.findFirst.mockResolvedValue({
         id: 'assignment-1',
       });
-      prisma.libraryAssignment.count.mockResolvedValue(2);
-      prisma.libraryAssignment.delete.mockResolvedValue({
+
+      transaction.libraryAssignment.count.mockResolvedValue(2);
+
+      transaction.libraryAssignment.delete.mockResolvedValue({
         id: 'assignment-1',
       });
 
       await expect(
-        service.removeLibrarian(
-          'library-1',
-          'librarian-2',
-          schoolAdmin,
-        ),
+        service.removeLibrarian('library-1', 'librarian-2', schoolAdmin),
       ).resolves.toEqual({
         message: 'Librarian assignment removed successfully',
       });
 
-      expect(prisma.libraryAssignment.delete).toHaveBeenCalledWith({
+      expect(transaction.libraryAssignment.delete).toHaveBeenCalledWith({
         where: {
           id: 'assignment-1',
         },
       });
+    });
+  });
+
+  describe('replaceLibrarian', () => {
+    const replacementDto = {
+      outgoingLibrarianId: 'librarian-1',
+      replacementLibrarianId: 'librarian-2',
+    };
+
+    const setupReplacement = () => {
+      prisma.library.findFirst.mockResolvedValue({
+        id: 'library-1',
+        schoolId: 'school-1',
+      });
+
+      transaction.user.findFirst
+        .mockResolvedValueOnce({
+          id: 'librarian-1',
+          name: 'Outgoing Librarian',
+        })
+        .mockResolvedValueOnce({
+          id: 'librarian-2',
+          name: 'Replacement Librarian',
+        });
+
+      transaction.libraryAssignment.findFirst
+        .mockResolvedValueOnce({ id: 'old-assignment' })
+        .mockResolvedValueOnce(null);
+
+      transaction.libraryAssignment.count.mockResolvedValue(2);
+
+      transaction.libraryAssignment.create.mockResolvedValue({
+        id: 'new-assignment',
+        userId: 'librarian-2',
+        libraryId: 'library-1',
+        schoolId: 'school-1',
+      });
+
+      transaction.libraryAssignment.delete.mockResolvedValue({
+        id: 'old-assignment',
+      });
+    };
+
+    it('replaces a librarian while preserving their account when they have another library', async () => {
+      setupReplacement();
+
+      await expect(
+        service.replaceLibrarian('library-1', replacementDto, schoolAdmin),
+      ).resolves.toMatchObject({
+        message: 'Librarian replaced successfully',
+        outgoingLibrarian: {
+          id: 'librarian-1',
+          deactivated: false,
+        },
+        replacementLibrarian: {
+          id: 'librarian-2',
+        },
+      });
+
+      expect(transaction.libraryAssignment.create).toHaveBeenCalled();
+      expect(transaction.libraryAssignment.delete).toHaveBeenCalled();
+      expect(transaction.user.update).not.toHaveBeenCalled();
+    });
+
+    it('deactivates the outgoing librarian when they have no other library', async () => {
+      setupReplacement();
+      transaction.libraryAssignment.count.mockResolvedValue(1);
+
+      await expect(
+        service.replaceLibrarian(
+          'library-1',
+          {
+            ...replacementDto,
+            deactivateOutgoing: true,
+          },
+          schoolAdmin,
+        ),
+      ).resolves.toMatchObject({
+        outgoingLibrarian: {
+          deactivated: true,
+        },
+      });
+
+      expect(transaction.user.update).toHaveBeenCalledWith({
+        where: { id: 'librarian-1' },
+        data: { isActive: false },
+      });
+    });
+
+    it('requires explicit deactivation when the outgoing librarian has no other library', async () => {
+      setupReplacement();
+      transaction.libraryAssignment.count.mockResolvedValue(1);
+
+      await expect(
+        service.replaceLibrarian('library-1', replacementDto, schoolAdmin),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      expect(transaction.libraryAssignment.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects replacing a librarian with themselves', async () => {
+      await expect(
+        service.replaceLibrarian(
+          'library-1',
+          {
+            outgoingLibrarianId: 'librarian-1',
+            replacementLibrarianId: 'librarian-1',
+          },
+          schoolAdmin,
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('rejects a replacement librarian who is already assigned', async () => {
+      setupReplacement();
+
+      transaction.libraryAssignment.findFirst
+        .mockReset()
+        .mockResolvedValueOnce({ id: 'old-assignment' })
+        .mockResolvedValueOnce({ id: 'existing-assignment' });
+
+      await expect(
+        service.replaceLibrarian('library-1', replacementDto, schoolAdmin),
+      ).rejects.toBeInstanceOf(ConflictException);
+
+      expect(transaction.libraryAssignment.create).not.toHaveBeenCalled();
+    });
+
+    it('rejects deactivation when the outgoing librarian still has other assignments', async () => {
+      setupReplacement();
+
+      await expect(
+        service.replaceLibrarian(
+          'library-1',
+          {
+            ...replacementDto,
+            deactivateOutgoing: true,
+          },
+          schoolAdmin,
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      expect(transaction.user.update).not.toHaveBeenCalled();
+    });
+
+    it('rejects an outgoing user who is not an active librarian in the school', async () => {
+      prisma.library.findFirst.mockResolvedValue({
+        id: 'library-1',
+        schoolId: 'school-1',
+      });
+
+      transaction.user.findFirst.mockResolvedValueOnce(null);
+
+      await expect(
+        service.replaceLibrarian('library-1', replacementDto, schoolAdmin),
+      ).rejects.toBeInstanceOf(BadRequestException);
+
+      expect(transaction.libraryAssignment.create).not.toHaveBeenCalled();
     });
   });
 });

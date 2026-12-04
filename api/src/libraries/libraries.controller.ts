@@ -20,6 +20,7 @@ import type { LibraryActor } from './libraries.service';
 import { CreateLibraryDto } from './dto/create-library.dto';
 import { UpdateLibraryDto } from './dto/update-library.dto';
 import { AssignLibrarianDto } from './dto/assign-librarian.dto';
+import { ReplaceLibrarianDto } from './dto/replace-librarian.dto';
 
 @Controller('libraries')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -28,10 +29,7 @@ export class LibrariesController {
 
   @Post()
   @Roles(UserRole.PLATFORM_SUPER_ADMIN, UserRole.SCHOOL_ADMIN)
-  create(
-    @Body() dto: CreateLibraryDto,
-    @CurrentUser() actor: LibraryActor,
-  ) {
+  create(@Body() dto: CreateLibraryDto, @CurrentUser() actor: LibraryActor) {
     return this.librariesService.create(dto, actor);
   }
 
@@ -66,11 +64,17 @@ export class LibrariesController {
     @Body() dto: AssignLibrarianDto,
     @CurrentUser() actor: LibraryActor,
   ) {
-    return this.librariesService.assignLibrarian(
-      libraryId,
-      dto.userId,
-      actor,
-    );
+    return this.librariesService.assignLibrarian(libraryId, dto.userId, actor);
+  }
+
+  @Post(':id/assignments/replace')
+  @Roles(UserRole.PLATFORM_SUPER_ADMIN, UserRole.SCHOOL_ADMIN)
+  replaceLibrarian(
+    @Param('id', ParseUUIDPipe) libraryId: string,
+    @Body() dto: ReplaceLibrarianDto,
+    @CurrentUser() actor: LibraryActor,
+  ) {
+    return this.librariesService.replaceLibrarian(libraryId, dto, actor);
   }
 
   @Delete(':id/assignments/:userId')
@@ -80,11 +84,7 @@ export class LibrariesController {
     @Param('userId', ParseUUIDPipe) userId: string,
     @CurrentUser() actor: LibraryActor,
   ) {
-    return this.librariesService.removeLibrarian(
-      libraryId,
-      userId,
-      actor,
-    );
+    return this.librariesService.removeLibrarian(libraryId, userId, actor);
   }
 
   @Get(':id')

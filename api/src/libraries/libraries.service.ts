@@ -9,6 +9,7 @@ import { SchoolStatus, UserRole } from '../../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateLibraryDto } from './dto/create-library.dto';
 import { UpdateLibraryDto } from './dto/update-library.dto';
+import { ReplaceLibrarianDto } from './dto/replace-librarian.dto';
 
 export interface LibraryActor {
   id: string;
@@ -35,18 +36,13 @@ export class LibrariesService {
     }
 
     if (!actor.schoolId) {
-      throw new ForbiddenException(
-        'Your account is not assigned to a school',
-      );
+      throw new ForbiddenException('Your account is not assigned to a school');
     }
 
     return actor.schoolId;
   }
 
-  private async getAccessibleLibrary(
-    libraryId: string,
-    actor: LibraryActor,
-  ) {
+  private async getAccessibleLibrary(libraryId: string, actor: LibraryActor) {
     const where: Record<string, unknown> = { id: libraryId };
 
     if (actor.role === UserRole.SCHOOL_ADMIN) {
@@ -157,9 +153,7 @@ export class LibrariesService {
     const ownSchoolId = this.getSchoolScope(actor);
 
     if (ownSchoolId && schoolId && schoolId !== ownSchoolId) {
-      throw new ForbiddenException(
-        'You cannot view another school libraries',
-      );
+      throw new ForbiddenException('You cannot view another school libraries');
     }
 
     return this.prisma.library.findMany({
@@ -247,11 +241,7 @@ export class LibrariesService {
     return library;
   }
 
-  async update(
-    libraryId: string,
-    dto: UpdateLibraryDto,
-    actor: LibraryActor,
-  ) {
+  async update(libraryId: string, dto: UpdateLibraryDto, actor: LibraryActor) {
     this.assertAdministrator(actor);
     await this.getAccessibleLibrary(libraryId, actor);
 
@@ -389,6 +379,176 @@ export class LibrariesService {
     }
   }
 
+  async replaceLibrarian(
+    libraryId: string,
+    dto: ReplaceLibrarianDto,
+    actor: LibraryActor,
+  ) {
+    this.assertAdministrator(actor);
+
+    if (dto.outgoingLibrarianId === dto.replacementLibrarianId) {
+      throw new BadRequestException(
+        'The outgoing and replacement librarians must be different',
+      );
+    }
+
+    const library = await this.getAccessibleLibrary(libraryId, actor);
+
+    try {
+      return await this.prisma.$transaction(
+        async (tx) => {
+          const outgoing = await tx.user.findFirst({
+            where: {
+              id: dto.outgoingLibrarianId,
+              schoolId: library.schoolId,
+              role: UserRole.LIBRARIAN,
+              isActive: true,
+            },
+            select: {
+              id: true,
+              name: true,
+            },
+          });
+
+          if (!outgoing) {
+            throw new BadRequestException(
+              'The outgoing user must be an active librarian in this school',
+            );
+          }
+
+          const replacement = await tx.user.findFirst({
+            where: {
+              id: dto.replacementLibrarianId,
+              schoolId: library.schoolId,
+              role: UserRole.LIBRARIAN,
+              isActive: true,
+            },
+            select: {
+              id: true,
+              name: true,
+            },
+          });
+
+          if (!replacement) {
+            throw new BadRequestException(
+              'The replacement must be an active librarian in this school',
+            );
+          }
+
+          const outgoingAssignment = await tx.libraryAssignment.findFirst({
+            where: {
+              userId: outgoing.id,
+              libraryId: library.id,
+              schoolId: library.schoolId,
+            },
+            select: { id: true },
+          });
+
+          if (!outgoingAssignment) {
+            throw new NotFoundException(
+              'The outgoing librarian is not assigned to this library',
+            );
+          }
+
+          const existingReplacement = await tx.libraryAssignment.findFirst({
+            where: {
+              userId: replacement.id,
+              libraryId: library.id,
+              schoolId: library.schoolId,
+            },
+            select: { id: true },
+          });
+
+          if (existingReplacement) {
+            throw new ConflictException(
+              'The replacement librarian is already assigned to this library',
+            );
+          }
+
+          const outgoingAssignmentCount = await tx.libraryAssignment.count({
+            where: {
+              userId: outgoing.id,
+              schoolId: library.schoolId,
+            },
+          });
+
+          const mustDeactivate = outgoingAssignmentCount === 1;
+
+          if (mustDeactivate && dto.deactivateOutgoing !== true) {
+            throw new BadRequestException(
+              'The outgoing librarian has no other library assignments. Set deactivateOutgoing to true to confirm account deactivation.',
+            );
+          }
+
+          if (!mustDeactivate && dto.deactivateOutgoing === true) {
+            throw new BadRequestException(
+              'The outgoing librarian still has other library assignments. Remove or transfer those assignments before deactivation.',
+            );
+          }
+
+          const newAssignment = await tx.libraryAssignment.create({
+            data: {
+              userId: replacement.id,
+              libraryId: library.id,
+              schoolId: library.schoolId,
+            },
+            select: {
+              id: true,
+              userId: true,
+              libraryId: true,
+              schoolId: true,
+              createdAt: true,
+            },
+          });
+
+          await tx.libraryAssignment.delete({
+            where: {
+              id: outgoingAssignment.id,
+            },
+          });
+
+          if (mustDeactivate) {
+            await tx.user.update({
+              where: { id: outgoing.id },
+              data: { isActive: false },
+            });
+          }
+
+          return {
+            message: 'Librarian replaced successfully',
+            assignment: newAssignment,
+            outgoingLibrarian: {
+              id: outgoing.id,
+              name: outgoing.name,
+              deactivated: mustDeactivate,
+            },
+            replacementLibrarian: {
+              id: replacement.id,
+              name: replacement.name,
+            },
+          };
+        },
+        { isolationLevel: 'Serializable' },
+      );
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+
+      if (code === 'P2002') {
+        throw new ConflictException(
+          'The replacement librarian is already assigned to this library',
+        );
+      }
+
+      if (code === 'P2034') {
+        throw new ConflictException(
+          'The librarian assignments changed concurrently. Please retry the replacement.',
+        );
+      }
+
+      throw error;
+    }
+  }
+
   async removeLibrarian(
     libraryId: string,
     userId: string,
@@ -398,42 +558,64 @@ export class LibrariesService {
 
     const library = await this.getAccessibleLibrary(libraryId, actor);
 
-    const assignment = await this.prisma.libraryAssignment.findFirst({
-      where: {
-        libraryId: library.id,
-        userId,
-        schoolId: library.schoolId,
-      },
-      select: {
-        id: true,
-      },
-    });
+    try {
+      return await this.prisma.$transaction(
+        async (tx) => {
+          const assignment = await tx.libraryAssignment.findFirst({
+            where: {
+              libraryId: library.id,
+              userId,
+              schoolId: library.schoolId,
+            },
+            select: {
+              id: true,
+            },
+          });
 
-    if (!assignment) {
-      throw new NotFoundException('Librarian assignment not found');
-    }
+          if (!assignment) {
+            throw new NotFoundException('Librarian assignment not found');
+          }
 
-    const assignmentCount = await this.prisma.libraryAssignment.count({
-      where: {
-        userId,
-        schoolId: library.schoolId,
-      },
-    });
+          const assignmentCount = await tx.libraryAssignment.count({
+            where: {
+              userId,
+              schoolId: library.schoolId,
+            },
+          });
 
-    if (assignmentCount <= 1) {
-      throw new BadRequestException(
-        'A librarian must remain assigned to at least one library',
+          if (assignmentCount <= 1) {
+            throw new BadRequestException(
+              'A librarian must remain assigned to at least one library',
+            );
+          }
+
+          await tx.libraryAssignment.delete({
+            where: {
+              id: assignment.id,
+            },
+          });
+
+          return {
+            message: 'Librarian assignment removed successfully',
+          };
+        },
+        {
+          isolationLevel: 'Serializable',
+        },
       );
+    } catch (error) {
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === 'P2034'
+      ) {
+        throw new ConflictException(
+          'The librarian assignments changed during this operation. Please try again.',
+        );
+      }
+
+      throw error;
     }
-
-    await this.prisma.libraryAssignment.delete({
-      where: {
-        id: assignment.id,
-      },
-    });
-
-    return {
-      message: 'Librarian assignment removed successfully',
-    };
   }
 }

@@ -7,10 +7,7 @@ import {
 } from '@nestjs/common';
 import { createHash, randomBytes } from 'crypto';
 import * as bcrypt from 'bcrypt';
-import {
-  SchoolStatus,
-  UserRole,
-} from '../../generated/prisma/client';
+import { SchoolStatus, UserRole } from '../../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import type { UserActor } from '../users/users.service';
 import { CreateInvitationDto } from './dto/create-invitation.dto';
@@ -52,14 +49,15 @@ export class InvitationsService {
       schoolId = this.schoolScope(actor);
 
       if (dto.schoolId && dto.schoolId !== schoolId) {
-        throw new ForbiddenException('You cannot invite users to another school');
+        throw new ForbiddenException(
+          'You cannot invite users to another school',
+        );
       }
     } else if (actor.role === UserRole.LIBRARIAN) {
-      if (
-        dto.role !== UserRole.TEACHER &&
-        dto.role !== UserRole.STUDENT
-      ) {
-        throw new ForbiddenException('Librarians may invite teachers and students only');
+      if (dto.role !== UserRole.TEACHER && dto.role !== UserRole.STUDENT) {
+        throw new ForbiddenException(
+          'Librarians may invite teachers and students only',
+        );
       }
 
       schoolId = this.schoolScope(actor);
@@ -72,20 +70,23 @@ export class InvitationsService {
       });
 
       if (assignments < 1) {
-        throw new ForbiddenException('You must be assigned to a library to invite users');
+        throw new ForbiddenException(
+          'You must be assigned to a library to invite users',
+        );
       }
 
       if (dto.schoolId && dto.schoolId !== schoolId) {
-        throw new ForbiddenException('You cannot invite users to another school');
+        throw new ForbiddenException(
+          'You cannot invite users to another school',
+        );
       }
     } else {
       throw new ForbiddenException('You cannot create invitations');
     }
 
     if (
-
-      (actor.role !== UserRole.PLATFORM_SUPER_ADMIN &&
-        dto.role === UserRole.SCHOOL_ADMIN)
+      actor.role !== UserRole.PLATFORM_SUPER_ADMIN &&
+      dto.role === UserRole.SCHOOL_ADMIN
     ) {
       throw new ForbiddenException('You cannot invite this role');
     }
@@ -179,8 +180,14 @@ export class InvitationsService {
           ? {
               libraryLinks: {
                 create: libraryIds.map((libraryId) => ({
-                  schoolId,
-                  libraryId,
+                  library: {
+                    connect: {
+                      id_schoolId: {
+                        id: libraryId,
+                        schoolId,
+                      },
+                    },
+                  },
                 })),
               },
             }
@@ -210,7 +217,10 @@ export class InvitationsService {
         ? { invitationToken: rawToken }
         : {}),
       ...(process.env.NODE_ENV === 'production'
-        ? { deliveryNotice: 'Token delivery must be configured with an email provider before production invitations can be accepted.' }
+        ? {
+            deliveryNotice:
+              'Token delivery must be configured with an email provider before production invitations can be accepted.',
+          }
         : {}),
     };
   }
@@ -282,29 +292,28 @@ export class InvitationsService {
       throw new ForbiddenException('You cannot revoke invitations');
     }
 
-    const invitation = await this.prisma.invitation.findFirst({
+    const now = new Date();
+
+    const result = await this.prisma.invitation.updateMany({
       where: {
         id: invitationId,
         ...(schoolId ? { schoolId } : {}),
-        ...(actor.role === UserRole.LIBRARIAN
-          ? { invitedById: actor.id }
-          : {}),
+        ...(actor.role === UserRole.LIBRARIAN ? { invitedById: actor.id } : {}),
+        acceptedAt: null,
+        revokedAt: null,
+        expiresAt: { gt: now },
       },
+      data: { revokedAt: now },
     });
 
-    if (!invitation) throw new NotFoundException('Invitation not found');
-
-    if (
-      invitation.acceptedAt ||
-      invitation.revokedAt ||
-      invitation.expiresAt <= new Date()
-    ) {
-      throw new BadRequestException('This invitation is no longer pending');
+    if (result.count !== 1) {
+      throw new ConflictException(
+        'Invitation not found, already used, revoked, or expired',
+      );
     }
 
-    return this.prisma.invitation.update({
+    return this.prisma.invitation.findUnique({
       where: { id: invitationId },
-      data: { revokedAt: new Date() },
       select: {
         id: true,
         email: true,
@@ -313,7 +322,6 @@ export class InvitationsService {
       },
     });
   }
-
   async accept(token: string, password: string) {
     const tokenHash = this.hashToken(token);
     const now = new Date();
@@ -355,6 +363,12 @@ export class InvitationsService {
     ) {
       throw new BadRequestException(
         'This librarian invitation has no library assignment',
+      );
+    }
+
+    if (Buffer.byteLength(password, 'utf8') > 72) {
+      throw new BadRequestException(
+        'Password must not exceed 72 bytes when encoded as UTF-8',
       );
     }
 

@@ -8,18 +8,20 @@ import {
   IsOptional,
   IsString,
   IsUUID,
-  ValidateIf,
+  MaxLength,
+  MinLength,
 } from 'class-validator';
 import { UserRole } from '../../../generated/prisma/client';
 
 export class CreateInvitationDto {
   @IsString()
-  @Transform(({ value }) =>
-    typeof value === 'string' ? value.trim() : value,
-  )
+  @MinLength(2)
+  @MaxLength(120)
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   name!: string;
 
   @IsEmail()
+  @MaxLength(254)
   @Transform(({ value }) =>
     typeof value === 'string' ? value.trim().toLowerCase() : value,
   )
@@ -32,7 +34,7 @@ export class CreateInvitationDto {
   @IsUUID('4')
   schoolId?: string;
 
-  @ValidateIf((dto: CreateInvitationDto) => dto.role === UserRole.LIBRARIAN)
+  @IsOptional()
   @IsArray()
   @ArrayMinSize(1)
   @ArrayMaxSize(20)
