@@ -66,6 +66,35 @@ enum FineStatus {
   WAIVED
 }
 
+enum LostBookReportStatus {
+  REPORTED
+  REPLACEMENT_PENDING
+  FINE_ASSESSED
+  RECOVERED
+  RESOLVED
+}
+
+enum LostBookDecision {
+  REPLACEMENT
+  FINE
+}
+
+enum BookDamageReportStatus {
+  REPORTED
+  ASSESSED
+  REPAIR_REQUIRED
+  REPLACEMENT_REQUIRED
+  FINE_ASSESSED
+  RESOLVED
+}
+
+enum BookDamageDecision {
+  REPAIR
+  REPLACEMENT
+  FINE
+  NO_CHARGE
+}
+
 enum LostBookPolicy {
   REPLACEMENT_REQUIRED
   REPLACEMENT_OR_FINE
@@ -86,11 +115,13 @@ model School {
   createdAt DateTime     @default(now())
   updatedAt DateTime     @updatedAt
 
-  libraries   Library[]
-  users       User[]
-  genres      Genre[]
-  books       Book[]
-  invitations Invitation[]
+  libraries         Library[]
+  users             User[]
+  genres            Genre[]
+  books             Book[]
+  invitations       Invitation[]
+  lostBookReports   LostBookReport[]
+  bookDamageReports BookDamageReport[]
 
   libraryPolicy SchoolLibraryPolicy?
 }
@@ -133,11 +164,16 @@ model User {
   assignments     LibraryAssignment[]
   invitationsSent Invitation[]        @relation("InvitationSender")
 
-  borrowRequests         BorrowRequest[] @relation("BorrowRequestStudent")
-  waitlistEntries        WaitlistEntry[] @relation("WaitlistStudent")
-  loansAsBorrower        Loan[]          @relation("LoanBorrower")
-  loansIssued            Loan[]          @relation("LoanIssuer")
-  borrowRequestsReviewed BorrowRequest[] @relation("BorrowRequestReviewer")
+  borrowRequests            BorrowRequest[]    @relation("BorrowRequestBorrower")
+  waitlistEntries           WaitlistEntry[]    @relation("WaitlistBorrower")
+  loansAsBorrower           Loan[]             @relation("LoanBorrower")
+  loansIssued               Loan[]             @relation("LoanIssuer")
+  borrowRequestsReviewed    BorrowRequest[]    @relation("BorrowRequestReviewer")
+  finePaymentsReceived      FinePayment[]      @relation("FinePaymentReceiver")
+  finesWaived               Fine[]             @relation("FineWaiver")
+  lostBookReportsReported   LostBookReport[]   @relation("LostBookReporter")
+  bookDamageReportsReported BookDamageReport[] @relation("BookDamageReporter")
+  bookDamageReportsAssessed BookDamageReport[] @relation("BookDamageAssessor")
 
   @@unique([id, schoolId])
   @@index([schoolId])
@@ -228,7 +264,9 @@ model BookCopy {
   book    Book    @relation(fields: [bookId, schoolId], references: [id, schoolId], onDelete: Restrict)
   library Library @relation(fields: [libraryId, schoolId], references: [id, schoolId], onDelete: Restrict)
 
-  loans Loan[]
+  loans             Loan[]
+  lostBookReports   LostBookReport[]
+  bookDamageReports BookDamageReport[]
 
   @@unique([schoolId, barcode])
   @@unique([id, schoolId])
@@ -257,7 +295,7 @@ model SchoolLibraryPolicy {
 model BorrowRequest {
   id              String              @id @default(uuid()) @db.Uuid
   schoolId        String              @db.Uuid
-  studentId       String              @db.Uuid
+  borrowerId      String              @db.Uuid
   bookId          String              @db.Uuid
   libraryId       String              @db.Uuid
   status          BorrowRequestStatus @default(PENDING)
@@ -268,7 +306,7 @@ model BorrowRequest {
 
   reviewedBy User? @relation("BorrowRequestReviewer", fields: [reviewedById], references: [id], onDelete: Restrict)
 
-  student User @relation("BorrowRequestStudent", fields: [studentId], references: [id], onDelete: Restrict)
+  borrower User @relation("BorrowRequestBorrower", fields: [borrowerId, schoolId], references: [id, schoolId], onDelete: Restrict)
 
   book Book @relation(fields: [bookId, schoolId], references: [id, schoolId], onDelete: Restrict)
 
@@ -279,14 +317,14 @@ model BorrowRequest {
 
   @@unique([id, schoolId])
   @@index([schoolId, status])
-  @@index([studentId, requestedAt])
+  @@index([borrowerId, requestedAt])
   @@index([bookId, libraryId])
 }
 
 model WaitlistEntry {
   id              String         @id @default(uuid()) @db.Uuid
   schoolId        String         @db.Uuid
-  studentId       String         @db.Uuid
+  borrowerId      String         @db.Uuid
   bookId          String         @db.Uuid
   libraryId       String         @db.Uuid
   position        Int
@@ -296,7 +334,7 @@ model WaitlistEntry {
   expiresAt       DateTime?
   borrowRequestId String?        @db.Uuid
 
-  student       User           @relation("WaitlistStudent", fields: [studentId], references: [id], onDelete: Restrict)
+  borrower      User           @relation("WaitlistBorrower", fields: [borrowerId, schoolId], references: [id, schoolId], onDelete: Restrict)
   book          Book           @relation(fields: [bookId, schoolId], references: [id, schoolId], onDelete: Restrict)
   library       Library        @relation(fields: [libraryId, schoolId], references: [id, schoolId], onDelete: Restrict)
   borrowRequest BorrowRequest? @relation(fields: [borrowRequestId, schoolId], references: [id, schoolId], onDelete: Restrict)
@@ -304,13 +342,13 @@ model WaitlistEntry {
   @@unique([schoolId, libraryId, bookId, position])
   @@unique([borrowRequestId, schoolId])
   @@index([schoolId, libraryId, bookId, status, position])
-  @@index([studentId, status])
+  @@index([borrowerId, status])
 }
 
 model Loan {
   id              String     @id @default(uuid()) @db.Uuid
   schoolId        String     @db.Uuid
-  studentId       String     @db.Uuid
+  borrowerId      String     @db.Uuid
   bookCopyId      String     @db.Uuid
   borrowRequestId String?    @db.Uuid
   issuedById      String     @db.Uuid
@@ -320,8 +358,7 @@ model Loan {
   status          LoanStatus @default(ACTIVE)
   createdAt       DateTime   @default(now())
   updatedAt       DateTime   @updatedAt
-
-  student User @relation("LoanBorrower", fields: [studentId], references: [id], onDelete: Restrict)
+  borrower        User       @relation("LoanBorrower", fields: [borrowerId, schoolId], references: [id, schoolId], onDelete: Restrict)
 
   issuedBy User @relation("LoanIssuer", fields: [issuedById], references: [id], onDelete: Restrict)
 
@@ -329,34 +366,146 @@ model Loan {
 
   borrowRequest BorrowRequest? @relation(fields: [borrowRequestId, schoolId], references: [id, schoolId], onDelete: Restrict)
 
-  fines Fine[]
+  fines             Fine[]
+  lostBookReports   LostBookReport[]
+  bookDamageReports BookDamageReport[]
 
   @@unique([borrowRequestId, schoolId])
   @@unique([id, schoolId])
   @@index([schoolId, status])
-  @@index([studentId, status])
+  @@index([borrowerId, status])
   @@index([bookCopyId, status])
   @@index([dueAt, status])
 }
 
+model LostBookReport {
+  id                    String               @id @default(uuid()) @db.Uuid
+  schoolId              String               @db.Uuid
+  bookCopyId            String               @db.Uuid
+  loanId                String?              @db.Uuid
+  reportedById          String               @db.Uuid
+  decision              LostBookDecision?
+  status                LostBookReportStatus @default(REPORTED)
+  description           String?
+  notes                 String?
+  reportedAt            DateTime             @default(now())
+  replacementReceivedAt DateTime?
+  recoveredAt           DateTime?
+  resolvedAt            DateTime?
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+
+  bookCopy BookCopy @relation(fields: [bookCopyId, schoolId], references: [id, schoolId], onDelete: Restrict)
+
+  loan Loan? @relation(fields: [loanId, schoolId], references: [id, schoolId], onDelete: Restrict)
+
+  reportedBy User @relation("LostBookReporter", fields: [reportedById, schoolId], references: [id, schoolId], onDelete: Restrict)
+
+  fine Fine? @relation("LostBookReportFine")
+
+  @@unique([id, schoolId])
+  @@index([schoolId, status])
+  @@index([bookCopyId])
+  @@index([loanId])
+  @@index([reportedById])
+}
+
+model BookDamageReport {
+  id                  String                 @id @default(uuid()) @db.Uuid
+  schoolId            String                 @db.Uuid
+  bookCopyId          String                 @db.Uuid
+  loanId              String?                @db.Uuid
+  reportedById        String                 @db.Uuid
+  assessedById        String?                @db.Uuid
+  decision            BookDamageDecision?
+  status              BookDamageReportStatus @default(REPORTED)
+  description         String
+  assessmentNotes     String?
+  assessedAmount      Decimal?               @db.Decimal(10, 2)
+  replacementRequired Boolean                @default(false)
+  reportedAt          DateTime               @default(now())
+  assessedAt          DateTime?
+  resolvedAt          DateTime?
+  createdAt           DateTime               @default(now())
+  updatedAt           DateTime               @updatedAt
+
+  school School @relation(fields: [schoolId], references: [id], onDelete: Restrict)
+
+  bookCopy BookCopy @relation(fields: [bookCopyId, schoolId], references: [id, schoolId], onDelete: Restrict)
+
+  loan Loan? @relation(fields: [loanId, schoolId], references: [id, schoolId], onDelete: Restrict)
+
+  reportedBy User @relation("BookDamageReporter", fields: [reportedById, schoolId], references: [id, schoolId], onDelete: Restrict)
+
+  assessedBy User? @relation("BookDamageAssessor", fields: [assessedById, schoolId], references: [id, schoolId], onDelete: Restrict)
+
+  fine Fine? @relation("BookDamageReportFine")
+
+  @@unique([id, schoolId])
+  @@index([schoolId, status])
+  @@index([bookCopyId])
+  @@index([loanId])
+  @@index([reportedById])
+  @@index([assessedById])
+}
+
 model Fine {
-  id          String     @id @default(uuid()) @db.Uuid
-  schoolId    String     @db.Uuid
-  loanId      String     @db.Uuid
-  type        FineType
-  amount      Decimal    @db.Decimal(10, 2)
-  amountPaid  Decimal    @default(0.00) @db.Decimal(10, 2)
-  status      FineStatus @default(UNPAID)
-  description String?
-  assessedAt  DateTime   @default(now())
-  paidAt      DateTime?
-  createdAt   DateTime   @default(now())
-  updatedAt   DateTime   @updatedAt
+  id               String     @id @default(uuid()) @db.Uuid
+  schoolId         String     @db.Uuid
+  loanId           String?    @db.Uuid
+  lostBookReportId String?    @db.Uuid
+  damageReportId   String?    @db.Uuid
+  type             FineType
+  amount           Decimal    @db.Decimal(10, 2)
+  amountPaid       Decimal    @default(0.00) @db.Decimal(10, 2)
+  waivedAmount     Decimal    @default(0.00) @db.Decimal(10, 2)
+  status           FineStatus @default(UNPAID)
+  description      String?
+  assessedAt       DateTime   @default(now())
+  paidAt           DateTime?
+  waivedById       String?    @db.Uuid
+  waivedAt         DateTime?
+  waiverReason     String?
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
 
-  loan Loan @relation(fields: [loanId, schoolId], references: [id, schoolId], onDelete: Restrict)
+  loan Loan? @relation(fields: [loanId, schoolId], references: [id, schoolId], onDelete: Restrict)
 
+  lostBookReport LostBookReport? @relation("LostBookReportFine", fields: [lostBookReportId, schoolId], references: [id, schoolId], onDelete: Restrict)
+
+  damageReport BookDamageReport? @relation("BookDamageReportFine", fields: [damageReportId, schoolId], references: [id, schoolId], onDelete: Restrict)
+
+  waivedBy User? @relation("FineWaiver", fields: [waivedById], references: [id], onDelete: Restrict)
+
+  payments FinePayment[]
+
+  @@unique([id, schoolId])
+  @@unique([lostBookReportId, schoolId])
+  @@unique([damageReportId, schoolId])
   @@index([schoolId, status])
   @@index([loanId])
+  @@index([waivedById])
+}
+
+model FinePayment {
+  id           String   @id @default(uuid()) @db.Uuid
+  schoolId     String   @db.Uuid
+  fineId       String   @db.Uuid
+  receivedById String   @db.Uuid
+  amount       Decimal  @db.Decimal(10, 2)
+  reference    String?
+  notes        String?
+  paidAt       DateTime @default(now())
+  createdAt    DateTime @default(now())
+
+  fine       Fine @relation(fields: [fineId, schoolId], references: [id, schoolId], onDelete: Restrict)
+  receivedBy User @relation("FinePaymentReceiver", fields: [receivedById], references: [id], onDelete: Restrict)
+
+  @@index([schoolId, paidAt])
+  @@index([fineId])
+  @@index([receivedById])
 }
 
 model Invitation {

@@ -157,7 +157,7 @@ CREATE TABLE "SchoolLibraryPolicy" (
 CREATE TABLE "BorrowRequest" (
     "id" UUID NOT NULL,
     "schoolId" UUID NOT NULL,
-    "studentId" UUID NOT NULL,
+    "borrowerId" UUID NOT NULL,
     "bookId" UUID NOT NULL,
     "libraryId" UUID NOT NULL,
     "status" "BorrowRequestStatus" NOT NULL DEFAULT 'PENDING',
@@ -173,7 +173,7 @@ CREATE TABLE "BorrowRequest" (
 CREATE TABLE "WaitlistEntry" (
     "id" UUID NOT NULL,
     "schoolId" UUID NOT NULL,
-    "studentId" UUID NOT NULL,
+    "borrowerId" UUID NOT NULL,
     "bookId" UUID NOT NULL,
     "libraryId" UUID NOT NULL,
     "position" INTEGER NOT NULL,
@@ -190,7 +190,7 @@ CREATE TABLE "WaitlistEntry" (
 CREATE TABLE "Loan" (
     "id" UUID NOT NULL,
     "schoolId" UUID NOT NULL,
-    "studentId" UUID NOT NULL,
+    "borrowerId" UUID NOT NULL,
     "bookCopyId" UUID NOT NULL,
     "borrowRequestId" UUID,
     "issuedById" UUID NOT NULL,
@@ -220,6 +220,33 @@ CREATE TABLE "Fine" (
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
     CONSTRAINT "Fine_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "Invitation" (
+    "id" UUID NOT NULL,
+    "schoolId" UUID NOT NULL,
+    "invitedById" UUID NOT NULL,
+    "name" TEXT NOT NULL,
+    "email" TEXT NOT NULL,
+    "role" "UserRole" NOT NULL,
+    "tokenHash" TEXT NOT NULL,
+    "expiresAt" TIMESTAMP(3) NOT NULL,
+    "acceptedAt" TIMESTAMP(3),
+    "revokedAt" TIMESTAMP(3),
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT "Invitation_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "InvitationLibrary" (
+    "id" UUID NOT NULL,
+    "invitationId" UUID NOT NULL,
+    "schoolId" UUID NOT NULL,
+    "libraryId" UUID NOT NULL,
+
+    CONSTRAINT "InvitationLibrary_pkey" PRIMARY KEY ("id")
 );
 
 -- CreateIndex
@@ -307,7 +334,7 @@ CREATE UNIQUE INDEX "SchoolLibraryPolicy_schoolId_key" ON "SchoolLibraryPolicy"(
 CREATE INDEX "BorrowRequest_schoolId_status_idx" ON "BorrowRequest"("schoolId", "status");
 
 -- CreateIndex
-CREATE INDEX "BorrowRequest_studentId_requestedAt_idx" ON "BorrowRequest"("studentId", "requestedAt");
+CREATE INDEX "BorrowRequest_borrowerId_requestedAt_idx" ON "BorrowRequest"("borrowerId", "requestedAt");
 
 -- CreateIndex
 CREATE INDEX "BorrowRequest_bookId_libraryId_idx" ON "BorrowRequest"("bookId", "libraryId");
@@ -319,7 +346,7 @@ CREATE UNIQUE INDEX "BorrowRequest_id_schoolId_key" ON "BorrowRequest"("id", "sc
 CREATE INDEX "WaitlistEntry_schoolId_libraryId_bookId_status_position_idx" ON "WaitlistEntry"("schoolId", "libraryId", "bookId", "status", "position");
 
 -- CreateIndex
-CREATE INDEX "WaitlistEntry_studentId_status_idx" ON "WaitlistEntry"("studentId", "status");
+CREATE INDEX "WaitlistEntry_borrowerId_status_idx" ON "WaitlistEntry"("borrowerId", "status");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "WaitlistEntry_schoolId_libraryId_bookId_position_key" ON "WaitlistEntry"("schoolId", "libraryId", "bookId", "position");
@@ -331,7 +358,7 @@ CREATE UNIQUE INDEX "WaitlistEntry_borrowRequestId_schoolId_key" ON "WaitlistEnt
 CREATE INDEX "Loan_schoolId_status_idx" ON "Loan"("schoolId", "status");
 
 -- CreateIndex
-CREATE INDEX "Loan_studentId_status_idx" ON "Loan"("studentId", "status");
+CREATE INDEX "Loan_borrowerId_status_idx" ON "Loan"("borrowerId", "status");
 
 -- CreateIndex
 CREATE INDEX "Loan_bookCopyId_status_idx" ON "Loan"("bookCopyId", "status");
@@ -351,6 +378,27 @@ CREATE INDEX "Fine_schoolId_status_idx" ON "Fine"("schoolId", "status");
 -- CreateIndex
 CREATE INDEX "Fine_loanId_idx" ON "Fine"("loanId");
 
+-- CreateIndex
+CREATE UNIQUE INDEX "Invitation_tokenHash_key" ON "Invitation"("tokenHash");
+
+-- CreateIndex
+CREATE INDEX "Invitation_schoolId_email_idx" ON "Invitation"("schoolId", "email");
+
+-- CreateIndex
+CREATE INDEX "Invitation_expiresAt_idx" ON "Invitation"("expiresAt");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "Invitation_id_schoolId_key" ON "Invitation"("id", "schoolId");
+
+-- CreateIndex
+CREATE INDEX "InvitationLibrary_schoolId_idx" ON "InvitationLibrary"("schoolId");
+
+-- CreateIndex
+CREATE INDEX "InvitationLibrary_libraryId_idx" ON "InvitationLibrary"("libraryId");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "InvitationLibrary_invitationId_libraryId_key" ON "InvitationLibrary"("invitationId", "libraryId");
+
 -- AddForeignKey
 ALTER TABLE "Library" ADD CONSTRAINT "Library_schoolId_fkey" FOREIGN KEY ("schoolId") REFERENCES "School"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
@@ -358,7 +406,7 @@ ALTER TABLE "Library" ADD CONSTRAINT "Library_schoolId_fkey" FOREIGN KEY ("schoo
 ALTER TABLE "User" ADD CONSTRAINT "User_schoolId_fkey" FOREIGN KEY ("schoolId") REFERENCES "School"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "LibraryAssignment" ADD CONSTRAINT "LibraryAssignment_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "LibraryAssignment" ADD CONSTRAINT "LibraryAssignment_userId_schoolId_fkey" FOREIGN KEY ("userId", "schoolId") REFERENCES "User"("id", "schoolId") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "LibraryAssignment" ADD CONSTRAINT "LibraryAssignment_libraryId_schoolId_fkey" FOREIGN KEY ("libraryId", "schoolId") REFERENCES "Library"("id", "schoolId") ON DELETE CASCADE ON UPDATE CASCADE;
@@ -388,7 +436,7 @@ ALTER TABLE "SchoolLibraryPolicy" ADD CONSTRAINT "SchoolLibraryPolicy_schoolId_f
 ALTER TABLE "BorrowRequest" ADD CONSTRAINT "BorrowRequest_reviewedById_fkey" FOREIGN KEY ("reviewedById") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "BorrowRequest" ADD CONSTRAINT "BorrowRequest_studentId_fkey" FOREIGN KEY ("studentId") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "BorrowRequest" ADD CONSTRAINT "BorrowRequest_borrowerId_schoolId_fkey" FOREIGN KEY ("borrowerId", "schoolId") REFERENCES "User"("id", "schoolId") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "BorrowRequest" ADD CONSTRAINT "BorrowRequest_bookId_schoolId_fkey" FOREIGN KEY ("bookId", "schoolId") REFERENCES "Book"("id", "schoolId") ON DELETE RESTRICT ON UPDATE CASCADE;
@@ -397,7 +445,7 @@ ALTER TABLE "BorrowRequest" ADD CONSTRAINT "BorrowRequest_bookId_schoolId_fkey" 
 ALTER TABLE "BorrowRequest" ADD CONSTRAINT "BorrowRequest_libraryId_schoolId_fkey" FOREIGN KEY ("libraryId", "schoolId") REFERENCES "Library"("id", "schoolId") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "WaitlistEntry" ADD CONSTRAINT "WaitlistEntry_studentId_fkey" FOREIGN KEY ("studentId") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "WaitlistEntry" ADD CONSTRAINT "WaitlistEntry_borrowerId_schoolId_fkey" FOREIGN KEY ("borrowerId", "schoolId") REFERENCES "User"("id", "schoolId") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "WaitlistEntry" ADD CONSTRAINT "WaitlistEntry_bookId_schoolId_fkey" FOREIGN KEY ("bookId", "schoolId") REFERENCES "Book"("id", "schoolId") ON DELETE RESTRICT ON UPDATE CASCADE;
@@ -409,7 +457,7 @@ ALTER TABLE "WaitlistEntry" ADD CONSTRAINT "WaitlistEntry_libraryId_schoolId_fke
 ALTER TABLE "WaitlistEntry" ADD CONSTRAINT "WaitlistEntry_borrowRequestId_schoolId_fkey" FOREIGN KEY ("borrowRequestId", "schoolId") REFERENCES "BorrowRequest"("id", "schoolId") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "Loan" ADD CONSTRAINT "Loan_studentId_fkey" FOREIGN KEY ("studentId") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "Loan" ADD CONSTRAINT "Loan_borrowerId_schoolId_fkey" FOREIGN KEY ("borrowerId", "schoolId") REFERENCES "User"("id", "schoolId") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "Loan" ADD CONSTRAINT "Loan_issuedById_fkey" FOREIGN KEY ("issuedById") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
@@ -423,155 +471,14 @@ ALTER TABLE "Loan" ADD CONSTRAINT "Loan_borrowRequestId_schoolId_fkey" FOREIGN K
 -- AddForeignKey
 ALTER TABLE "Fine" ADD CONSTRAINT "Fine_loanId_schoolId_fkey" FOREIGN KEY ("loanId", "schoolId") REFERENCES "Loan"("id", "schoolId") ON DELETE RESTRICT ON UPDATE CASCADE;
 
+-- AddForeignKey
+ALTER TABLE "Invitation" ADD CONSTRAINT "Invitation_schoolId_fkey" FOREIGN KEY ("schoolId") REFERENCES "School"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
--- =========================================================
--- 1. Enforce the relationship between user roles and schools
--- =========================================================
+-- AddForeignKey
+ALTER TABLE "Invitation" ADD CONSTRAINT "Invitation_invitedById_fkey" FOREIGN KEY ("invitedById") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
-ALTER TABLE "User"
-ADD CONSTRAINT "User_role_school_check"
-CHECK (
-  (
-    "role" = 'PLATFORM_SUPER_ADMIN'
-    AND "schoolId" IS NULL
-  )
-  OR
-  (
-    "role" <> 'PLATFORM_SUPER_ADMIN'
-    AND "schoolId" IS NOT NULL
-  )
-);
+-- AddForeignKey
+ALTER TABLE "InvitationLibrary" ADD CONSTRAINT "InvitationLibrary_invitationId_schoolId_fkey" FOREIGN KEY ("invitationId", "schoolId") REFERENCES "Invitation"("id", "schoolId") ON DELETE CASCADE ON UPDATE CASCADE;
 
-
--- =========================================================
--- 2. Enforce school isolation for user relationships
--- =========================================================
-
-ALTER TABLE "LibraryAssignment"
-ADD CONSTRAINT "LibraryAssignment_user_school_fkey"
-FOREIGN KEY ("userId", "schoolId")
-REFERENCES "User" ("id", "schoolId")
-ON DELETE CASCADE
-ON UPDATE CASCADE;
-
-ALTER TABLE "BorrowRequest"
-ADD CONSTRAINT "BorrowRequest_student_school_fkey"
-FOREIGN KEY ("studentId", "schoolId")
-REFERENCES "User" ("id", "schoolId")
-ON DELETE RESTRICT
-ON UPDATE CASCADE;
-
-ALTER TABLE "BorrowRequest"
-ADD CONSTRAINT "BorrowRequest_reviewer_school_fkey"
-FOREIGN KEY ("reviewedById", "schoolId")
-REFERENCES "User" ("id", "schoolId")
-ON DELETE RESTRICT
-ON UPDATE CASCADE;
-
-ALTER TABLE "WaitlistEntry"
-ADD CONSTRAINT "WaitlistEntry_student_school_fkey"
-FOREIGN KEY ("studentId", "schoolId")
-REFERENCES "User" ("id", "schoolId")
-ON DELETE RESTRICT
-ON UPDATE CASCADE;
-
-ALTER TABLE "Loan"
-ADD CONSTRAINT "Loan_student_school_fkey"
-FOREIGN KEY ("studentId", "schoolId")
-REFERENCES "User" ("id", "schoolId")
-ON DELETE RESTRICT
-ON UPDATE CASCADE;
-
-ALTER TABLE "Loan"
-ADD CONSTRAINT "Loan_issuer_school_fkey"
-FOREIGN KEY ("issuedById", "schoolId")
-REFERENCES "User" ("id", "schoolId")
-ON DELETE RESTRICT
-ON UPDATE CASCADE;
-
-
--- =========================================================
--- 3. Prevent multiple active loans for one physical copy
--- =========================================================
-
-CREATE UNIQUE INDEX "Loan_one_active_per_copy"
-ON "Loan" ("bookCopyId")
-WHERE "status" IN ('ACTIVE', 'OVERDUE');
-
-
--- =========================================================
--- 4. Prevent duplicate active waitlist entries
--- =========================================================
-
-CREATE UNIQUE INDEX "WaitlistEntry_one_active_per_student_book_library"
-ON "WaitlistEntry" ("schoolId", "studentId", "bookId", "libraryId")
-WHERE "status" IN ('WAITING', 'NOTIFIED');
-
-
--- =========================================================
--- 5. Validate fine amounts and payments
--- =========================================================
-
-ALTER TABLE "Fine"
-ADD CONSTRAINT "Fine_amount_nonnegative_check"
-CHECK ("amount" >= 0);
-
-ALTER TABLE "Fine"
-ADD CONSTRAINT "Fine_amount_paid_valid_check"
-CHECK (
-  "amountPaid" >= 0
-  AND "amountPaid" <= "amount"
-);
-
-
--- =========================================================
--- 6. Validate school library policies
--- =========================================================
-
-ALTER TABLE "SchoolLibraryPolicy"
-ADD CONSTRAINT "SchoolLibraryPolicy_valid_limits_check"
-CHECK (
-  "maxActiveLoans" > 0
-  AND "loanPeriodDays" > 0
-  AND "finePerDay" >= 0
-  AND "gracePeriodDays" >= 0
-);
-
-ALTER TABLE "SchoolLibraryPolicy"
-ADD CONSTRAINT "SchoolLibraryPolicy_lost_fine_check"
-CHECK (
-  (
-    "lostBookPolicy" = 'REPLACEMENT_REQUIRED'
-    AND "lostBookFixedFine" IS NULL
-  )
-  OR
-  (
-    "lostBookPolicy" IN ('REPLACEMENT_OR_FINE', 'FIXED_FINE')
-    AND "lostBookFixedFine" IS NOT NULL
-    AND "lostBookFixedFine" > 0
-  )
-);
-
-ALTER TABLE "SchoolLibraryPolicy"
-ADD CONSTRAINT "SchoolLibraryPolicy_damaged_fine_check"
-CHECK (
-  (
-    "damagedBookPolicy" = 'FIXED_FINE'
-    AND "damagedBookFixedFine" IS NOT NULL
-    AND "damagedBookFixedFine" > 0
-  )
-  OR
-  (
-    "damagedBookPolicy" <> 'FIXED_FINE'
-    AND "damagedBookFixedFine" IS NULL
-  )
-);
-
-
--- =========================================================
--- 7. Validate waitlist positions
--- =========================================================
-
-ALTER TABLE "WaitlistEntry"
-ADD CONSTRAINT "WaitlistEntry_position_positive_check"
-CHECK ("position" > 0);
+-- AddForeignKey
+ALTER TABLE "InvitationLibrary" ADD CONSTRAINT "InvitationLibrary_libraryId_schoolId_fkey" FOREIGN KEY ("libraryId", "schoolId") REFERENCES "Library"("id", "schoolId") ON DELETE RESTRICT ON UPDATE CASCADE;
